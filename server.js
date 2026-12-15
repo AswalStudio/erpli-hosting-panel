@@ -263,6 +263,20 @@ setInterval(() => {
   cpuPct = dt > 0 ? Math.round((1 - (now.idle - lastCpu.idle) / dt) * 100) : 0;
   lastCpu = now;
 }, 3000).unref();
+// Keep one sample per minute for the last 24 hours (1440 points, a few KB on disk).
+const STATS_FILE = path.join(DATA, 'stats-history.json');
+let history = [];
+try { history = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); } catch {}
+const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
+function sample() {
+  const s = serverStats();
+  history.push({ t: Date.now(), cpu: s.cpu, mem: pct(s.mem.used, s.mem.total), disk: s.disk ? pct(s.disk.used, s.disk.total) : 0 });
+  const cutoff = Date.now() - 24 * 3600e3;
+  while (history.length && history[0].t < cutoff) history.shift();
+}
+setTimeout(sample, 4000).unref();
+setInterval(sample, 60e3).unref();
+setInterval(() => { try { fs.writeFileSync(STATS_FILE, JSON.stringify(history)); } catch {} }, 5 * 60e3).unref();
 function serverStats() {
   const mem = { total: os.totalmem(), used: os.totalmem() - os.freemem() };
   let disk = null;
@@ -345,7 +359,7 @@ app.use((req, res, next) => {
 });
 
 // ---------- panel ----------
-app.use('/static', express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
+app.use('/static', express.static(path.join(__dirname, 'public'), { maxAge: 0 })); // always check for a newer version after an update
 app.use(express.urlencoded({ extended: false, limit: '10mb' }));
 
 // Block form posts coming from other websites.
@@ -389,9 +403,9 @@ const siteOr404 = (req, res) => { const db = loadDb(); const site = findSite(db,
 app.get('/', (req, res) => {
   const db = loadDb();
   const sites = db.sites.map(s => ({ ...s, status: siteStatus(s) }));
-  res.send(V.dashboard(ctx(req, 'dashboard'), { sites, stats: serverStats(), activity: db.activity.slice(0, 8) }));
+  res.send(V.dashboard(ctx(req, 'dashboard'), { sites, stats: serverStats(), history, activity: db.activity.filter(a => a.type !== 'auth').slice(0, 6) }));
 });
-app.get('/api/stats', (req, res) => res.json(serverStats()));
+app.get('/api/stats', (req, res) => res.json({ ...serverStats(), last: history[history.length - 1] || null }));
 
 // Activity
 app.get('/activity', (req, res) => {

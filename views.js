@@ -80,35 +80,44 @@ ${setup ? '<div class="msg err">No password is set yet. Add <code>ADMIN_PASSWORD
 }
 
 // ---------- dashboard ----------
-function meter(id, label, pct, sub) {
-  const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
-  return `<div class="stat"><div class="stat-label">${label}</div><div class="stat-value" data-stat="${id}">${p}%</div>
-<div class="meter ${p > 85 ? 'bad' : p > 65 ? 'warn' : ''}" data-meter="${id}"><i style="width:${p}%"></i></div><div class="stat-sub" data-sub="${id}">${sub}</div></div>`;
+// A day-long line chart; panel.js draws it from data-key and keeps it moving.
+function monitor(id, label, pct, sub) {
+  const p = Math.round(pct || 0);
+  return `<div class="monitor" data-monitor="${id}"><div class="mon-head"><div><div class="stat-label">${label}</div>
+<div class="mon-now"><span data-stat="${id}">${p}%</span><span class="pulse"></span></div><div class="stat-sub" data-sub="${id}">${sub}</div></div>
+<div class="mon-range muted small"><span data-avg="${id}">avg —</span><span data-peak="${id}">peak —</span></div></div>
+<div class="mon-chart" data-chart="${id}"></div></div>`;
 }
+const FEED_ICON = { deploy: '↑', files: '✎', site: '●', auth: '🔑' };
 function activityList(list, showSite = true) {
   if (!list.length) return '<p class="muted pad">Nothing yet.</p>';
-  return `<ul class="feed">${list.map(a => `<li><span class="dot ${a.type}"></span><div><div>${esc(a.text)}</div>
-<div class="muted small">${when(a.t)}${showSite && a.slug ? ` · <a href="/sites/${u(a.slug)}">${esc(a.slug)}</a>` : ''}</div></div></li>`).join('')}</ul>`;
+  return `<ul class="feed">${list.map(a => `<li><span class="feed-ic ${a.type}">${FEED_ICON[a.type] || '•'}</span>
+<div class="feed-text">${esc(a.text)}${showSite && a.slug ? ` <a class="muted small" href="/sites/${u(a.slug)}">${esc(a.slug)}</a>` : ''}</div>
+<span class="muted small nowrap">${when(a.t)}</span></li>`).join('')}</ul>`;
 }
-function dashboard(c, { sites, stats, activity }) {
+function dashboard(c, { sites, stats, history, activity }) {
   const n = s => sites.filter(x => x.status === s).length;
   const disk = stats.disk ? stats.disk.used / stats.disk.total * 100 : 0;
   const recent = [...sites].filter(s => s.lastDeploy).sort((a, b) => b.lastDeploy.localeCompare(a.lastDeploy)).slice(0, 5);
   return layout(c, 'Dashboard', `${pageHead('Overview', 'Dashboard', '<a class="btn primary" href="/sites/new">+ Add site</a>')}
 <div class="stats">
-<a class="stat accent" href="/sites"><div class="stat-label">Sites</div><div class="stat-value">${sites.length}</div><div class="stat-sub">${n('live')} live · ${n('stopped')} stopped · ${n('empty')} empty</div></a>
-${meter('cpu', 'CPU', stats.cpu, `${stats.cores} cores`)}
-${meter('mem', 'Memory', stats.mem.used / stats.mem.total * 100, `${fmtBytes(stats.mem.used)} of ${fmtBytes(stats.mem.total)}`)}
-${meter('disk', 'Disk', disk, stats.disk ? `${fmtBytes(stats.disk.used)} of ${fmtBytes(stats.disk.total)}` : 'Unknown')}
+<a class="stat accent" href="/sites"><div class="stat-label">Sites</div><div class="stat-value">${sites.length}</div></a>
+<a class="stat" href="/sites?status=live"><div class="stat-label">Live</div><div class="stat-value good">${n('live')}</div></a>
+<a class="stat" href="/sites?status=stopped"><div class="stat-label">Stopped</div><div class="stat-value">${n('stopped')}</div></a>
+<a class="stat" href="/sites?status=empty"><div class="stat-label">No files yet</div><div class="stat-value">${n('empty')}</div></a>
 </div>
+<section class="panel monitors"><div class="panel-head"><h2>Server health · last 24 hours</h2><span class="muted small">Up <span data-uptime="${stats.uptime}"></span> · live</span></div>
+${monitor('cpu', 'CPU', stats.cpu, `${stats.cores} cores`)}
+${monitor('mem', 'Memory', stats.mem.used / stats.mem.total * 100, `${fmtBytes(stats.mem.used)} of ${fmtBytes(stats.mem.total)}`)}
+${monitor('disk', 'Disk', disk, stats.disk ? `${fmtBytes(stats.disk.used)} of ${fmtBytes(stats.disk.total)}` : 'Unknown')}
+<script type="application/json" id="history">${JSON.stringify(history).replace(/</g, '\\u003c')}</script></section>
 <div class="grid2">
-<section class="panel"><div class="panel-head"><h2>Last deploys</h2><a href="/sites" class="small">All sites →</a></div>
+<section class="panel"><div class="panel-head"><h2>Last deploys</h2><a href="/sites" class="btn small ghost">View all</a></div>
 <div class="table-wrap"><table><thead><tr><th>Site</th><th>When</th><th class="right">Files</th><th class="right">Took</th></tr></thead><tbody>
 ${recent.map(s => `<tr><td><a href="/sites/${u(s.slug)}"><b>${esc(s.name)}</b></a></td><td>${when(s.lastDeploy)}</td><td class="right">${s.files || 0} · ${fmtBytes(s.bytes)}</td><td class="right">${s.lastDeploySecs != null ? s.lastDeploySecs + 's' : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No deploys yet.</td></tr>'}
 </tbody></table></div></section>
-<section class="panel"><div class="panel-head"><h2>Recent activity</h2><a href="/activity" class="small">See all →</a></div>${activityList(activity)}</section>
-</div>
-<p class="muted small">Server up for <span data-uptime="${stats.uptime}"></span>. Numbers refresh every 5 seconds.</p>`);
+<section class="panel"><div class="panel-head"><h2>Recent activity</h2><a href="/activity" class="btn small ghost">View all</a></div>${activityList(activity)}</section>
+</div>`);
 }
 
 // ---------- activity ----------
@@ -171,7 +180,7 @@ ${s.lastDeploy ? `<a class="btn ghost" href="${url}/backup">Download ZIP of live
 
 <div class="grid2">
 <section class="panel"><div class="panel-head"><h2>Deploy history</h2></div><div class="table-wrap"><table><tbody>${deploys || '<tr><td class="empty">No deploys yet.</td></tr>'}</tbody></table></div></section>
-<section class="panel"><div class="panel-head"><h2>Activity</h2><a class="small" href="/activity?site=${u(s.slug)}">All →</a></div>${activityList(activity, false)}</section>
+<section class="panel"><div class="panel-head"><h2>Activity</h2><a class="btn small ghost" href="/activity?site=${u(s.slug)}">View all</a></div>${activityList(activity, false)}</section>
 </div>
 
 <section class="card"><h2>Details</h2><form method="post" action="${url}/settings" class="form">

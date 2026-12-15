@@ -40,24 +40,86 @@ $$('tr[data-href]').forEach(tr => tr.addEventListener('click', e => { if (!e.tar
 
 // Dashboard: refresh CPU / memory / disk
 function fmt(b) { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i ? 1 : 0) + ' ' + u[i]; }
-function setMeter(id, pct, sub) {
-  const v = $(`[data-stat="${id}"]`); if (!v) return;
-  pct = Math.round(pct); v.textContent = pct + '%';
-  const m = $(`[data-meter="${id}"]`); m.className = 'meter' + (pct > 85 ? ' bad' : pct > 65 ? ' warn' : ''); m.firstElementChild.style.width = pct + '%';
-  if (sub) $(`[data-sub="${id}"]`).textContent = sub;
-}
-const up = $('[data-uptime]');
-if (up) {
-  const showUp = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); up.textContent = (d ? d + ' days ' : '') + h + ' hours'; };
+// Dashboard: day-long CPU / memory / disk charts, like a heart monitor.
+const histEl = $('#history');
+if (histEl) {
+  const DAY = 24 * 3600e3;
+  const series = { cpu: [], mem: [], disk: [] };
+  for (const p of JSON.parse(histEl.textContent)) for (const k in series) series[k].push({ t: p.t, v: p[k] });
+  const W = 1000, H = 140;
+  const level = v => v > 85 ? 'bad' : v > 65 ? 'warn' : 'ok';
+  const hhmm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  function draw(id) {
+    const box = $(`[data-chart="${id}"]`), pts = series[id], now = Date.now();
+    const x = t => ((t - (now - DAY)) / DAY) * W, y = v => H - (Math.max(0, Math.min(100, v)) / 100) * H;
+    let grid = '';
+    for (const g of [25, 50, 75]) grid += `<line x1="0" x2="${W}" y1="${y(g)}" y2="${y(g)}" class="grid"/>`;
+    let labels = '';
+    for (let h = 0; h <= 24; h += 6) { const t = now - DAY + h * 3600e3; labels += `<span style="left:${h / 24 * 100}%">${h === 24 ? 'now' : hhmm(t)}</span>`; }
+    let line = '', area = '', last = null;
+    if (pts.length) {
+      // Break the line where the server was off (gap over 3 minutes).
+      let d = '';
+      pts.forEach((p, i) => { const gap = i && p.t - pts[i - 1].t > 180e3; d += `${!i || gap ? 'M' : 'L'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`; });
+      line = `<path d="${d}" class="line"/>`;
+      area = `<path d="M${x(pts[0].t).toFixed(1)},${H}${d.replace(/^M/, 'L').replace(/M/g, 'L')}L${x(pts[pts.length - 1].t).toFixed(1)},${H}Z" class="area"/>`;
+      last = pts[pts.length - 1];
+    }
+    const lv = last ? level(last.v) : 'ok';
+    box.className = 'mon-chart ' + lv;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${area}${line}</svg>
+${last ? `<i class="beat" style="left:${x(last.t) / W * 100}%;top:${y(last.v) / H * 100}%"></i>` : ''}
+<div class="axis">${labels}</div><div class="tip" hidden></div>
+${pts.length < 3 ? '<div class="mon-empty">Collecting data… the line grows every minute.</div>' : ''}`;
+    if (pts.length) {
+      const vals = pts.map(p => p.v);
+      $(`[data-avg="${id}"]`).textContent = 'avg ' + Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) + '%';
+      $(`[data-peak="${id}"]`).textContent = 'peak ' + Math.round(Math.max(...vals)) + '%';
+    }
+  }
+  // Hover: show the value at that time.
+  $$('[data-chart]').forEach(box => {
+    box.addEventListener('mousemove', e => {
+      const pts = series[box.dataset.chart]; if (!pts.length) return;
+      const r = box.getBoundingClientRect(), t = Date.now() - DAY + (e.clientX - r.left) / r.width * DAY;
+      let best = pts[0]; for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+      const tip = $('.tip', box); tip.hidden = false;
+      tip.style.left = Math.min(r.width - 90, Math.max(0, e.clientX - r.left - 45)) + 'px';
+      tip.textContent = `${hhmm(best.t)} · ${Math.round(best.v)}%`;
+    });
+    box.addEventListener('mouseleave', () => { const t = $('.tip', box); if (t) t.hidden = true; });
+  });
+  const drawAll = () => Object.keys(series).forEach(draw);
+  drawAll();
+
+  const up = $('[data-uptime]');
+  const showUp = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); up.textContent = (d ? d + 'd ' : '') + h + 'h ' + m + 'm'; };
   showUp(+up.dataset.uptime);
+  const setNow = (id, v, sub) => {
+    $(`[data-stat="${id}"]`).textContent = Math.round(v) + '%';
+    $(`[data-monitor="${id}"]`).dataset.level = level(v);
+    if (sub) $(`[data-sub="${id}"]`).textContent = sub;
+  };
+  ['cpu', 'mem', 'disk'].forEach(id => setNow(id, parseFloat($(`[data-stat="${id}"]`).textContent)));
+  // Every 5 s: update the big numbers and push a live point so the line keeps moving.
   setInterval(async () => {
     try {
       const r = await fetch('/api/stats'); if (!r.ok) return;
-      const s = await r.json();
-      setMeter('cpu', s.cpu);
-      setMeter('mem', s.mem.used / s.mem.total * 100, fmt(s.mem.used) + ' of ' + fmt(s.mem.total));
-      if (s.disk) setMeter('disk', s.disk.used / s.disk.total * 100, fmt(s.disk.used) + ' of ' + fmt(s.disk.total));
-      showUp(s.uptime);
+      const s = await r.json(), t = Date.now();
+      const now = { cpu: s.cpu, mem: s.mem.used / s.mem.total * 100, disk: s.disk ? s.disk.used / s.disk.total * 100 : 0 };
+      setNow('cpu', now.cpu);
+      setNow('mem', now.mem, fmt(s.mem.used) + ' of ' + fmt(s.mem.total));
+      if (s.disk) setNow('disk', now.disk, fmt(s.disk.used) + ' of ' + fmt(s.disk.total));
+      for (const k in series) {
+        const arr = series[k];
+        // Live points between saved minutes replace each other, so the line stays light.
+        if (arr.length && arr[arr.length - 1].live) arr.pop();
+        if (!arr.length || t - arr[arr.length - 1].t >= 60e3) arr.push({ t, v: now[k] });
+        else arr.push({ t, v: now[k], live: true });
+        while (arr.length && arr[0].t < t - DAY) arr.shift();
+      }
+      drawAll(); showUp(s.uptime);
     } catch {}
   }, 5000);
 }
