@@ -5,7 +5,8 @@ Upload a client's website as a ZIP, give it a domain, and it's live with SSL. Ru
 ## Coolify setup (one time)
 1. New resource → this repo → Build Pack: **Docker Compose**.
 2. Domain for service `panel`: `https://panel.erpli.com:3000`
-3. Environment variables: `ADMIN_USER`, `ADMIN_PASSWORD`, `SESSION_SECRET` (long random text).
+3. Environment variables: `ADMIN_USER`, `ADMIN_PASSWORD`, `SESSION_SECRET` (long random text), optional `SERVER_IP` (lets the Domains page check DNS).
+   After the first login you can change the password under **Account**; that new password then replaces `ADMIN_PASSWORD`.
 4. Deploy.
 
 DNS: `A *` and `A panel` → server IP. Client domains: `A` record → server IP.

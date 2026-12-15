@@ -9,6 +9,7 @@ services:
       - PANEL_HOST=${PANEL_HOST:-panel.erpli.com}
       - BASE_DOMAIN=${BASE_DOMAIN:-erpli.com}
       - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-1024}
+      - SERVER_IP=${SERVER_IP:-}
     volumes:
       - erpli-sites:/data
       - /data/coolify/proxy/dynamic:/traefik
