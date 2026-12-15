@@ -1,0 +1,25 @@
+services:
+  panel:
+    build: .
+    restart: unless-stopped
+    environment:
+      - ADMIN_USER=${ADMIN_USER}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - SESSION_SECRET=${SESSION_SECRET}
+      - PANEL_HOST=${PANEL_HOST:-panel.erpli.com}
+      - BASE_DOMAIN=${BASE_DOMAIN:-erpli.com}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-1024}
+    volumes:
+      - erpli-sites:/data
+      - /data/coolify/proxy/dynamic:/traefik
+    networks:
+      coolify:
+        aliases:
+          - erpli-hosting-panel
+
+volumes:
+  erpli-sites:
+
+networks:
+  coolify:
+    external: true
